@@ -1,65 +1,73 @@
 name: Publish container image
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      tag:
-        description: Git tag to publish
-        required: true
-        default: v2.1.2
 
 permissions:
   contents: read
   packages: write
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: evvvvvvvan/xianyusmart
+concurrency:
+  group: publish-container-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   publish:
-    name: Build and publish
+    if: github.repository == 'wangling-miao/XianYuSmart' && github.ref == 'refs/heads/main'
+    name: Build and publish (linux/amd64)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
-      - name: 检出发布版本
+      - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+          persist-credentials: false
 
-      - name: 配置 Docker Buildx
+      - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: 登录 GitHub Container Registry
+      - name: Log in to GHCR
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 解析镜像标签
+      - name: Resolve image tags
         id: image
         shell: bash
         run: |
-          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: 构建并发布镜像
+      - name: Build and push
+        id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.image.outputs.tag }}
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
+            ${{ steps.image.outputs.name }}:latest
+            ${{ steps.image.outputs.name }}:sha-${{ steps.image.outputs.revision }}
           labels: |
             org.opencontainers.image.title=XianYuSmart
-            org.opencontainers.image.description=多租户闲鱼虚拟商品运营平台
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
-            org.opencontainers.image.version=${{ steps.image.outputs.tag }}
+            org.opencontainers.image.licenses=PolyForm-Noncommercial-1.0.0
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Publish deployment instructions
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          {
+            echo "### Published image"
+            echo "\`$IMAGE@$DIGEST\`"
+            echo
+            echo "\`docker pull $IMAGE:latest\`"
+          } >> "$GITHUB_STEP_SUMMARY"

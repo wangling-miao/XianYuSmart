@@ -70,8 +70,8 @@ public class DynamicVectorStoreManager {
         String embeddingApiKey = getSettingValue(EMBEDDING_API_KEY_SETTING);
         String embeddingBaseUrl = getSettingValue(EMBEDDING_BASE_URL_SETTING);
         String embeddingModel = getSettingValue(EMBEDDING_MODEL_SETTING);
-        String proxyUrl = getSettingValue(AIHttpProxy.SETTING_KEY);
-        proxyUrl = proxyUrl == null ? "" : proxyUrl.trim();
+        String proxyUrl = AIHttpProxy.resolveCapabilityProxy(
+                getSettingValue(AIHttpProxy.EMBEDDING_SETTING_KEY), getSettingValue(AIHttpProxy.SETTING_KEY));
 
         // 未保存开关的旧配置仅在已配置独立Key时继续启用。
         if (!isEmbeddingEnabled(getSettingValue(EMBEDDING_ENABLED_SETTING), embeddingApiKey)) {

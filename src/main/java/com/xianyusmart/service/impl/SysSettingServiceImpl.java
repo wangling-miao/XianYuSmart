@@ -36,7 +36,7 @@ public class SysSettingServiceImpl implements SysSettingService {
 
     /** Embedding相关配置键，变更时需要触发VectorStore重建 */
     private static final Set<String> EMBEDDING_RELATED_KEYS = Set.of(
-            "ai_embedding_enabled", "ai_embedding_api_key", "ai_embedding_base_url", "ai_embedding_model", AIHttpProxy.SETTING_KEY);
+            "ai_embedding_enabled", "ai_embedding_api_key", "ai_embedding_base_url", "ai_embedding_model", AIHttpProxy.SETTING_KEY, AIHttpProxy.EMBEDDING_SETTING_KEY);
 
     @Autowired
     private XianyuSysSettingMapper sysSettingMapper;
@@ -105,8 +105,8 @@ public class SysSettingServiceImpl implements SysSettingService {
             throw new RuntimeException("配置键不能为空");
         }
 
-        if (AIHttpProxy.SETTING_KEY.equals(reqBO.getSettingKey().trim())) {
-            reqBO.setSettingValue(AIHttpProxy.normalize(reqBO.getSettingValue()));
+        if (AIHttpProxy.isProxySetting(reqBO.getSettingKey().trim())) {
+            reqBO.setSettingValue(AIHttpProxy.normalizeSetting(reqBO.getSettingKey().trim(), reqBO.getSettingValue()));
         }
 
         String now = LocalDateTime.now().format(FORMATTER);

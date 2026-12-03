@@ -143,6 +143,8 @@ const EMBEDDING_ENABLED_SETTING = 'ai_embedding_enabled'
 const EMBEDDING_API_KEY_SETTING = 'ai_embedding_api_key'
 const EMBEDDING_BASE_URL_SETTING = 'ai_embedding_base_url'
 const EMBEDDING_MODEL_SETTING = 'ai_embedding_model'
+const EMBEDDING_PROXY_URL_SETTING = 'ai_embedding_proxy_url'
+type CapabilityProxyMode = 'inherit' | 'direct' | 'custom'
 const DEFAULT_EMBEDDING_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
 const DEFAULT_EMBEDDING_MODEL = 'text-embedding-v3'
 
@@ -150,6 +152,8 @@ const embeddingEnabled = ref(false)
 const embeddingApiKey = ref('')
 const embeddingBaseUrl = ref(DEFAULT_EMBEDDING_BASE_URL)
 const embeddingModel = ref(DEFAULT_EMBEDDING_MODEL)
+const embeddingProxyMode = ref<CapabilityProxyMode>('inherit')
+const embeddingProxyUrl = ref('')
 const embeddingSaving = ref(false)
 const showEmbeddingApiKey = ref(false)
 const showEmbeddingConfig = ref(false)
@@ -159,6 +163,7 @@ const IMAGE_ENABLED_SETTING = 'ai_image_enabled'
 const IMAGE_API_KEY_SETTING = 'ai_image_api_key'
 const IMAGE_BASE_URL_SETTING = 'ai_image_base_url'
 const IMAGE_MODEL_SETTING = 'ai_image_model'
+const IMAGE_PROXY_URL_SETTING = 'ai_image_proxy_url'
 const DEFAULT_IMAGE_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
 const DEFAULT_IMAGE_MODEL = 'wanx2.1-t2i-turbo'
 
@@ -166,6 +171,8 @@ const imageEnabled = ref(false)
 const imageApiKey = ref('')
 const imageBaseUrl = ref(DEFAULT_IMAGE_BASE_URL)
 const imageModel = ref(DEFAULT_IMAGE_MODEL)
+const imageProxyMode = ref<CapabilityProxyMode>('inherit')
+const imageProxyUrl = ref('')
 const imageSaving = ref(false)
 const showImageApiKey = ref(false)
 const showImageConfig = ref(false)
@@ -348,12 +355,16 @@ async function loadAIConfig() {
 
 async function loadEmbeddingConfig() {
   try {
-    const [enabledRes, apiKeyRes, baseUrlRes, modelRes] = await Promise.all([
+    const [enabledRes, apiKeyRes, baseUrlRes, modelRes, proxyRes] = await Promise.all([
       getSetting({ settingKey: EMBEDDING_ENABLED_SETTING }),
       getSetting({ settingKey: EMBEDDING_API_KEY_SETTING }),
       getSetting({ settingKey: EMBEDDING_BASE_URL_SETTING }),
-      getSetting({ settingKey: EMBEDDING_MODEL_SETTING })
+      getSetting({ settingKey: EMBEDDING_MODEL_SETTING }),
+      getSetting({ settingKey: EMBEDDING_PROXY_URL_SETTING })
     ])
+    const proxy = parseCapabilityProxy(proxyRes.data?.settingValue)
+    embeddingProxyMode.value = proxy.mode
+    embeddingProxyUrl.value = proxy.url
 
     if (apiKeyRes.code === 200 && apiKeyRes.data) {
       embeddingApiKey.value = apiKeyRes.data.settingValue || ''
@@ -375,12 +386,16 @@ async function loadEmbeddingConfig() {
 
 async function loadImageConfig() {
   try {
-    const [enabledRes, apiKeyRes, baseUrlRes, modelRes] = await Promise.all([
+    const [enabledRes, apiKeyRes, baseUrlRes, modelRes, proxyRes] = await Promise.all([
       getSetting({ settingKey: IMAGE_ENABLED_SETTING }),
       getSetting({ settingKey: IMAGE_API_KEY_SETTING }),
       getSetting({ settingKey: IMAGE_BASE_URL_SETTING }),
-      getSetting({ settingKey: IMAGE_MODEL_SETTING })
+      getSetting({ settingKey: IMAGE_MODEL_SETTING }),
+      getSetting({ settingKey: IMAGE_PROXY_URL_SETTING })
     ])
+    const proxy = parseCapabilityProxy(proxyRes.data?.settingValue)
+    imageProxyMode.value = proxy.mode
+    imageProxyUrl.value = proxy.url
 
     const enabledValue = enabledRes.code === 200 && enabledRes.data ? enabledRes.data.settingValue : ''
     imageEnabled.value = enabledValue === '1' || enabledValue === 'true'
@@ -469,6 +484,16 @@ function isValidProxyUrl(value: string): boolean {
   }
 }
 
+function parseCapabilityProxy(value: string | null | undefined): { mode: CapabilityProxyMode; url: string } {
+  if (value == null || value.trim() === 'inherit') return { mode: 'inherit', url: '' }
+  if (!value.trim()) return { mode: 'direct', url: '' }
+  return { mode: 'custom', url: value.trim() }
+}
+
+function serializeCapabilityProxy(mode: CapabilityProxyMode, url: string): string {
+  return mode === 'inherit' ? 'inherit' : mode === 'direct' ? '' : url.trim()
+}
+
 function validateAIProxy(): boolean {
   if (aiProxyEnabled.value && !isValidProxyUrl(aiProxyUrl.value)) {
     toast.warning('请输入有效的 HTTP 代理地址，例如 http://192.168.1.10:7890')
@@ -494,6 +519,7 @@ async function handleTestAIConnection() {
 
   aiTesting.value = true
   aiTestResult.value = null
+  const startedAt = performance.now()
   try {
     const response = await testAIConnection({
       provider: aiProvider.value,
@@ -506,9 +532,16 @@ async function handleTestAIConnection() {
       proxyUrl: aiProxyEnabled.value ? aiProxyUrl.value.trim() : '',
       message: aiTestMessage.value.trim()
     })
+    const contentType = response.headers.get('content-type') || ''
+    if (!contentType.toLowerCase().includes('json')) {
+      if (response.status === 502 || response.status === 503 || response.status === 504 || response.status === 524) {
+        throw new Error(`HTTP ${response.status}：网关或后端请求超时，请检查应用日志与代理连通性`)
+      }
+      throw new Error(`HTTP ${response.status}：连接测试接口返回非 JSON 响应，请检查反向代理或登录状态`)
+    }
     const payload = await response.json()
-    if (payload.code !== 200 || !payload.data) {
-      throw new Error(payload.msg || '连接测试失败')
+    if (!response.ok || payload.code !== 200 || !payload.data) {
+      throw new Error(payload.msg || `连接测试失败（HTTP ${response.status}）`)
     }
     aiTestResult.value = payload.data
     if (payload.data.success) toast.success(`连接成功，延时 ${payload.data.latencyMs} ms`)
@@ -517,7 +550,7 @@ async function handleTestAIConnection() {
     aiTestResult.value = {
       success: false,
       reply: '',
-      latencyMs: 0,
+      latencyMs: Math.round(performance.now() - startedAt),
       provider: selectedAIProvider.value.name,
       protocol: aiProtocol.value,
       model: aiModel.value,
@@ -738,6 +771,10 @@ function handleResetAIConfig() {
 
 async function handleSaveEmbeddingConfig() {
   if (embeddingEnabled.value) {
+    if (embeddingProxyMode.value === 'custom' && !isValidProxyUrl(embeddingProxyUrl.value)) {
+      toast.warning('请输入有效的 HTTP 代理地址')
+      return
+    }
     if (!embeddingApiKey.value.trim() || !embeddingBaseUrl.value.trim() || !embeddingModel.value.trim()) {
       toast.warning('启用 Embedding 后需要填写 API Key、Base URL 和模型名称')
       return
@@ -758,7 +795,8 @@ async function handleSaveEmbeddingConfig() {
       requests.push(
         saveSetting({ settingKey: EMBEDDING_API_KEY_SETTING, settingValue: embeddingApiKey.value.trim(), settingDesc: 'Embedding模型API Key' }),
         saveSetting({ settingKey: EMBEDDING_BASE_URL_SETTING, settingValue: embeddingBaseUrl.value.trim(), settingDesc: 'Embedding模型API Base URL' }),
-        saveSetting({ settingKey: EMBEDDING_MODEL_SETTING, settingValue: embeddingModel.value.trim(), settingDesc: 'Embedding模型名称' })
+        saveSetting({ settingKey: EMBEDDING_MODEL_SETTING, settingValue: embeddingModel.value.trim(), settingDesc: 'Embedding模型名称' }),
+        saveSetting({ settingKey: EMBEDDING_PROXY_URL_SETTING, settingValue: serializeCapabilityProxy(embeddingProxyMode.value, embeddingProxyUrl.value), settingDesc: '独立代理配置：inherit 继承对话代理，空值直连' })
       )
     }
     const results = await Promise.all(requests)
@@ -780,6 +818,10 @@ function handleResetEmbeddingConfig() {
 
 async function handleSaveImageConfig() {
   if (imageEnabled.value) {
+    if (imageProxyMode.value === 'custom' && !isValidProxyUrl(imageProxyUrl.value)) {
+      toast.warning('请输入有效的 HTTP 代理地址')
+      return
+    }
     if (!imageApiKey.value.trim() || !imageBaseUrl.value.trim() || !imageModel.value.trim()) {
       toast.warning('启用 AI 商品图后需要填写 API Key、Base URL 和模型名称')
       return
@@ -796,7 +838,8 @@ async function handleSaveImageConfig() {
       requests.push(
         saveSetting({ settingKey: IMAGE_API_KEY_SETTING, settingValue: imageApiKey.value.trim(), settingDesc: 'AI商品图API Key' }),
         saveSetting({ settingKey: IMAGE_BASE_URL_SETTING, settingValue: imageBaseUrl.value.trim(), settingDesc: 'AI商品图API Base URL' }),
-        saveSetting({ settingKey: IMAGE_MODEL_SETTING, settingValue: imageModel.value.trim(), settingDesc: 'AI商品图生成模型名称' })
+        saveSetting({ settingKey: IMAGE_MODEL_SETTING, settingValue: imageModel.value.trim(), settingDesc: 'AI商品图生成模型名称' }),
+        saveSetting({ settingKey: IMAGE_PROXY_URL_SETTING, settingValue: serializeCapabilityProxy(imageProxyMode.value, imageProxyUrl.value), settingDesc: '独立代理配置：inherit 继承对话代理，空值直连' })
       )
     }
     const results = await Promise.all(requests)
@@ -1415,7 +1458,7 @@ async function saveMenuLayout() {
             </div>
 
             <div class="settings__capability-switch">
-              <div><strong>使用代理</strong><span>仅用于 AI 对话、Embedding 和图片生成 API，不影响闲鱼连接</span></div>
+              <div><strong>使用代理</strong><span>用于 AI 对话；Embedding 和商品图可独立设置或继承，不影响闲鱼连接</span></div>
               <label class="settings__switch"><input v-model="aiProxyEnabled" type="checkbox" :disabled="aiApiKeySaving" /><span class="settings__switch-track"></span><span class="settings__switch-thumb"></span></label>
             </div>
             <div v-if="aiProxyEnabled" class="settings__field">
@@ -1549,6 +1592,18 @@ async function saveMenuLayout() {
               <div class="settings__field"><label class="settings__label">API Key</label><div class="settings__input-wrap"><input v-model="embeddingApiKey" :type="showEmbeddingApiKey ? 'text' : 'password'" class="settings__input" placeholder="Embedding 专用 API Key" :disabled="embeddingSaving" /><button class="settings__eye-btn" @click="showEmbeddingApiKey = !showEmbeddingApiKey" tabindex="-1">{{ showEmbeddingApiKey ? '隐藏' : '显示' }}</button></div></div>
               <div class="settings__field"><label class="settings__label">API Base URL</label><input v-model="embeddingBaseUrl" type="text" class="settings__input" placeholder="Embedding 服务地址" :disabled="embeddingSaving" /></div>
               <div class="settings__field"><label class="settings__label">模型名称</label><input v-model="embeddingModel" type="text" class="settings__input" placeholder="例如 text-embedding-v3" :disabled="embeddingSaving" /></div>
+              <div class="settings__field">
+                <label class="settings__label">Embedding 代理</label>
+                <select v-model="embeddingProxyMode" class="settings__input" :disabled="embeddingSaving">
+                  <option value="inherit">继承 AI 对话代理</option>
+                  <option value="direct">直连（不使用代理）</option>
+                  <option value="custom">使用独立 HTTP 代理</option>
+                </select>
+              </div>
+              <div v-if="embeddingProxyMode === 'custom'" class="settings__field">
+                <label class="settings__label">HTTP 代理地址</label>
+                <input v-model="embeddingProxyUrl" type="text" class="settings__input" placeholder="http://192.168.1.10:7890" :disabled="embeddingSaving" />
+              </div>
             </template>
             <div class="settings__actions"><button class="settings__btn settings__btn--secondary" :disabled="embeddingSaving" @click="handleResetEmbeddingConfig">设为关闭</button><button class="settings__btn settings__btn--primary" :disabled="embeddingSaving" @click="handleSaveEmbeddingConfig">{{ embeddingSaving ? '保存中...' : '保存 Embedding 配置' }}</button></div>
           </div>
@@ -1569,6 +1624,18 @@ async function saveMenuLayout() {
               <div class="settings__field"><label class="settings__label">API Key</label><div class="settings__input-wrap"><input v-model="imageApiKey" :type="showImageApiKey ? 'text' : 'password'" class="settings__input" placeholder="商品图专用 API Key" :disabled="imageSaving" /><button class="settings__eye-btn" @click="showImageApiKey = !showImageApiKey" tabindex="-1">{{ showImageApiKey ? '隐藏' : '显示' }}</button></div></div>
               <div class="settings__field"><label class="settings__label">API Base URL</label><input v-model="imageBaseUrl" type="text" class="settings__input" placeholder="图片生成服务地址" :disabled="imageSaving" /></div>
               <div class="settings__field"><label class="settings__label">模型名称</label><input v-model="imageModel" type="text" class="settings__input" placeholder="例如 wanx2.1-t2i-turbo" :disabled="imageSaving" /></div>
+              <div class="settings__field">
+                <label class="settings__label">AI 商品图 代理</label>
+                <select v-model="imageProxyMode" class="settings__input" :disabled="imageSaving">
+                  <option value="inherit">继承 AI 对话代理</option>
+                  <option value="direct">直连（不使用代理）</option>
+                  <option value="custom">使用独立 HTTP 代理</option>
+                </select>
+              </div>
+              <div v-if="imageProxyMode === 'custom'" class="settings__field">
+                <label class="settings__label">HTTP 代理地址</label>
+                <input v-model="imageProxyUrl" type="text" class="settings__input" placeholder="http://192.168.1.10:7890" :disabled="imageSaving" />
+              </div>
             </template>
             <div class="settings__actions"><button class="settings__btn settings__btn--secondary" :disabled="imageSaving" @click="handleResetImageConfig">设为关闭</button><button class="settings__btn settings__btn--primary" :disabled="imageSaving" @click="handleSaveImageConfig">{{ imageSaving ? '保存中...' : '保存商品图配置' }}</button></div>
           </div>

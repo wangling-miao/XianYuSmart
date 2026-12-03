@@ -68,7 +68,9 @@ public class OpportunityImageService {
         } catch (Exception e) {
             throw new IllegalStateException("AI生图请求构建失败", e);
         }
-        try (HttpClient httpClient = AIHttpProxy.newHttpClient(settingService.getSettingValue(AIHttpProxy.SETTING_KEY))) {
+        try (HttpClient httpClient = AIHttpProxy.newHttpClient(AIHttpProxy.resolveCapabilityProxy(
+                settingService.getSettingValue(AIHttpProxy.IMAGE_SETTING_KEY),
+                settingService.getSettingValue(AIHttpProxy.SETTING_KEY)))) {
             HttpResponse<String> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {

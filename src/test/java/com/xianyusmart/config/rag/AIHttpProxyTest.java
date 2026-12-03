@@ -28,6 +28,20 @@ class AIHttpProxyTest {
     }
 
     @Test
+    void capabilitiesCanInheritOrOverrideWithoutChangingChatProxy() {
+        String chat = "http://proxy.example:7890";
+        String custom = "http://other.example:8080";
+        assertEquals(chat, AIHttpProxy.resolveCapabilityProxy(null, chat));
+        assertEquals(chat, AIHttpProxy.resolveCapabilityProxy("inherit", chat));
+        assertEquals("", AIHttpProxy.resolveCapabilityProxy("", chat));
+        assertEquals(custom, AIHttpProxy.resolveCapabilityProxy(custom, chat));
+        assertEquals("inherit", AIHttpProxy.normalizeSetting(AIHttpProxy.IMAGE_SETTING_KEY, "inherit"));
+        assertEquals("", AIHttpProxy.normalizeSetting(AIHttpProxy.EMBEDDING_SETTING_KEY, ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> AIHttpProxy.normalizeSetting(AIHttpProxy.SETTING_KEY, "inherit"));
+    }
+
+    @Test
     void selectsHttpProxyForHttpsEndpoint() {
         try (HttpClient client = AIHttpProxy.newHttpClient("http://proxy.example:7890")) {
             Proxy proxy = client.proxy().orElseThrow().select(URI.create("https://api.example/v1")).get(0);

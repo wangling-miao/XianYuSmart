@@ -17,6 +17,26 @@ import java.time.Duration;
  */
 public final class AIHttpProxy {
     public static final String SETTING_KEY = "ai_proxy_url";
+    public static final String EMBEDDING_SETTING_KEY = "ai_embedding_proxy_url";
+    public static final String IMAGE_SETTING_KEY = "ai_image_proxy_url";
+    public static final String INHERIT = "inherit";
+
+    public static boolean isProxySetting(String key) {
+        return SETTING_KEY.equals(key) || EMBEDDING_SETTING_KEY.equals(key) || IMAGE_SETTING_KEY.equals(key);
+    }
+
+    public static String normalizeSetting(String key, String value) {
+        if (!SETTING_KEY.equals(key) && INHERIT.equals(value == null ? "" : value.trim())) {
+            return INHERIT;
+        }
+        return normalize(value);
+    }
+
+    /** Missing/legacy settings inherit chat proxy; explicit empty means direct. */
+    public static String resolveCapabilityProxy(String configured, String chatProxy) {
+        return configured == null || INHERIT.equals(configured.trim())
+                ? normalize(chatProxy) : normalize(configured);
+    }
 
     private AIHttpProxy() {
     }
@@ -54,11 +74,16 @@ public final class AIHttpProxy {
     }
 
     public static RestClient.Builder restClientBuilder(String proxyUrl) {
+        return restClientBuilder(proxyUrl, null);
+    }
+
+    /** Connection tests use a bounded timeout even when proxy is disabled. */
+    public static RestClient.Builder restClientBuilder(String proxyUrl, Duration timeout) {
         String value = normalize(proxyUrl);
         RestClient.Builder builder = RestClient.builder();
-        if (!value.isEmpty()) {
+        if (!value.isEmpty() || timeout != null) {
             JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(newHttpClient(value));
-            factory.setReadTimeout(Duration.ofSeconds(120));
+            factory.setReadTimeout(timeout == null ? Duration.ofSeconds(120) : timeout);
             builder.requestFactory(factory);
         }
         return builder;

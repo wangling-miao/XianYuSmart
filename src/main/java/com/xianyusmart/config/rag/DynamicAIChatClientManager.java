@@ -16,6 +16,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
+import org.springframework.retry.support.RetryTemplate;
+import java.time.Duration;
 
 import java.util.Locale;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -272,22 +274,27 @@ public class DynamicAIChatClientManager {
      * 构建ChatClient实例
      */
     private ChatClient buildChatClient(ChatConfig config) {
+        return buildChatClient(config, false);
+    }
+
+    private ChatClient buildChatClient(ChatConfig config, boolean connectionTest) {
         AIEndpointResolver.Endpoint endpoint = resolveChatEndpoint(config);
         ChatModel chatModel = "anthropic".equals(config.protocol())
-                ? buildAnthropicChatModel(config, endpoint)
-                : buildOpenAiChatModel(config, endpoint);
+                ? buildAnthropicChatModel(config, endpoint, connectionTest)
+                : buildOpenAiChatModel(config, endpoint, connectionTest);
 
         return ChatClient.builder(chatModel)
                 .defaultSystem("你是一个闲鱼智能客服助手")
                 .build();
     }
 
-    private ChatModel buildOpenAiChatModel(ChatConfig config, AIEndpointResolver.Endpoint endpoint) {
+    private ChatModel buildOpenAiChatModel(ChatConfig config, AIEndpointResolver.Endpoint endpoint, boolean connectionTest) {
         OpenAiApi openAiApi = OpenAiApi.builder()
                 .apiKey(new SimpleApiKey(config.apiKey()))
                 .baseUrl(endpoint.baseUrl())
                 .completionsPath(endpoint.path())
-                .restClientBuilder(AIHttpProxy.restClientBuilder(config.proxyUrl()))
+                .restClientBuilder(AIHttpProxy.restClientBuilder(config.proxyUrl(),
+                        connectionTest ? Duration.ofSeconds(30) : null))
                 .webClientBuilder(AIHttpProxy.webClientBuilder(config.proxyUrl()))
                 .build();
         OpenAiChatOptions.Builder optionsBuilder = OpenAiChatOptions.builder()
@@ -297,18 +304,22 @@ public class DynamicAIChatClientManager {
             optionsBuilder.reasoningEffort(config.reasoningEffort());
         }
         OpenAiChatOptions chatOptions = optionsBuilder.build();
-        return OpenAiChatModel.builder()
+        var builder = OpenAiChatModel.builder()
                 .openAiApi(openAiApi)
-                .defaultOptions(chatOptions)
-                .build();
+                .defaultOptions(chatOptions);
+        if (connectionTest) {
+            builder.retryTemplate(RetryTemplate.builder().maxAttempts(1).build());
+        }
+        return builder.build();
     }
 
-    private ChatModel buildAnthropicChatModel(ChatConfig config, AIEndpointResolver.Endpoint endpoint) {
+    private ChatModel buildAnthropicChatModel(ChatConfig config, AIEndpointResolver.Endpoint endpoint, boolean connectionTest) {
         AnthropicApi anthropicApi = AnthropicApi.builder()
                 .apiKey(new SimpleApiKey(config.apiKey()))
                 .baseUrl(endpoint.baseUrl())
                 .completionsPath(endpoint.path())
-                .restClientBuilder(AIHttpProxy.restClientBuilder(config.proxyUrl()))
+                .restClientBuilder(AIHttpProxy.restClientBuilder(config.proxyUrl(),
+                        connectionTest ? Duration.ofSeconds(30) : null))
                 .webClientBuilder(AIHttpProxy.webClientBuilder(config.proxyUrl()))
                 .build();
         AnthropicChatOptions.Builder optionsBuilder = AnthropicChatOptions.builder()
@@ -322,10 +333,13 @@ public class DynamicAIChatClientManager {
             optionsBuilder.maxTokens(2048);
         }
         AnthropicChatOptions chatOptions = optionsBuilder.build();
-        return AnthropicChatModel.builder()
+        var builder = AnthropicChatModel.builder()
                 .anthropicApi(anthropicApi)
-                .defaultOptions(chatOptions)
-                .build();
+                .defaultOptions(chatOptions);
+        if (connectionTest) {
+            builder.retryTemplate(RetryTemplate.builder().maxAttempts(1).build());
+        }
+        return builder.build();
     }
 
     /**
@@ -338,7 +352,7 @@ public class DynamicAIChatClientManager {
         try {
             effectiveConfig = validateTestConfig(config);
             endpoint = resolveChatEndpoint(effectiveConfig);
-            String reply = buildChatClient(effectiveConfig).prompt(message.trim()).call().content();
+            String reply = buildChatClient(effectiveConfig, true).prompt(message.trim()).call().content();
             long latencyMs = (System.nanoTime() - startNanos) / 1_000_000;
             if (reply == null || reply.trim().isEmpty()) {
                 return new ConnectionTestResult(false, "", latencyMs, displayProvider(effectiveConfig),
@@ -357,7 +371,7 @@ public class DynamicAIChatClientManager {
             }
             return new ConnectionTestResult(false, "", latencyMs, displayProvider(safeConfig),
                     normalizeProtocol(safeConfig.protocol(), safeConfig.provider()), text(safeConfig.model()), endpointValue,
-                    sanitizeError(e, safeConfig.apiKey()));
+                    connectionTestError(e, safeConfig));
         }
     }
 
@@ -406,6 +420,22 @@ public class DynamicAIChatClientManager {
             return text(config.customName());
         }
         return text(config.provider()).isBlank() ? "第三方中转站" : text(config.provider());
+    }
+
+    private String connectionTestError(Exception exception, ChatConfig config) {
+        for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.http.HttpConnectTimeoutException
+                    || cause instanceof java.net.ConnectException) {
+                return config.proxyUrl().isBlank()
+                        ? "AI 服务连接失败或超时，请检查容器网络和 API 地址"
+                        : "AI 代理连接失败或超时，请检查代理地址、容器网络及代理监听范围";
+            }
+            if (cause instanceof java.net.http.HttpTimeoutException
+                    || cause instanceof java.net.SocketTimeoutException) {
+                return "AI 服务请求超时，请检查网络或缩短测试内容";
+            }
+        }
+        return sanitizeError(exception, config.apiKey());
     }
 
     private String sanitizeError(Exception exception, String apiKey) {

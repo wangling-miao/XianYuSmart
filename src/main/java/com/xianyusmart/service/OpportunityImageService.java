@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.xianyusmart.common.ResultObject;
 import com.xianyusmart.config.rag.AIEndpointResolver;
+import com.xianyusmart.config.rag.AIHttpProxy;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
@@ -28,9 +29,6 @@ public class OpportunityImageService {
     private final SysSettingService settingService;
     private final ImageUploadService imageUploadService;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10))
-            .build();
 
     public OpportunityImageService(SysSettingService settingService,
                                    ImageUploadService imageUploadService,
@@ -70,7 +68,7 @@ public class OpportunityImageService {
         } catch (Exception e) {
             throw new IllegalStateException("AI生图请求构建失败", e);
         }
-        try {
+        try (HttpClient httpClient = AIHttpProxy.newHttpClient(settingService.getSettingValue(AIHttpProxy.SETTING_KEY))) {
             HttpResponse<String> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() < 200 || response.statusCode() >= 300) {

@@ -110,6 +110,7 @@ export interface AIConnectionTestRequest {
   baseUrl: string
   model: string
   reasoningEffort?: string
+  proxyUrl?: string
   message: string
 }
 

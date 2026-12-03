@@ -2,6 +2,7 @@ package com.xianyusmart.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.xianyusmart.config.rag.DynamicAIChatClientManager;
+import com.xianyusmart.config.rag.AIHttpProxy;
 import com.xianyusmart.config.rag.DynamicVectorStoreManager;
 import com.xianyusmart.entity.XianyuSysSetting;
 import com.xianyusmart.mapper.XianyuSysSettingMapper;
@@ -31,11 +32,11 @@ public class SysSettingServiceImpl implements SysSettingService {
     /** AI相关配置键，变更时需要触发ChatClient重建 */
     private static final Set<String> AI_RELATED_KEYS = Set.of(
             "ai_provider", "ai_protocol", "ai_custom_name", "ai_api_key", "ai_base_url", "ai_model",
-            "ai_reasoning_effort", "ai_model_reply", "ai_model_polish");
+            "ai_reasoning_effort", "ai_model_reply", "ai_model_polish", AIHttpProxy.SETTING_KEY);
 
     /** Embedding相关配置键，变更时需要触发VectorStore重建 */
     private static final Set<String> EMBEDDING_RELATED_KEYS = Set.of(
-            "ai_embedding_enabled", "ai_embedding_api_key", "ai_embedding_base_url", "ai_embedding_model");
+            "ai_embedding_enabled", "ai_embedding_api_key", "ai_embedding_base_url", "ai_embedding_model", AIHttpProxy.SETTING_KEY);
 
     @Autowired
     private XianyuSysSettingMapper sysSettingMapper;
@@ -102,6 +103,10 @@ public class SysSettingServiceImpl implements SysSettingService {
     public void saveSetting(SaveSettingReqBO reqBO) {
         if (reqBO == null || reqBO.getSettingKey() == null || reqBO.getSettingKey().trim().isEmpty()) {
             throw new RuntimeException("配置键不能为空");
+        }
+
+        if (AIHttpProxy.SETTING_KEY.equals(reqBO.getSettingKey().trim())) {
+            reqBO.setSettingValue(AIHttpProxy.normalize(reqBO.getSettingValue()));
         }
 
         String now = LocalDateTime.now().format(FORMATTER);

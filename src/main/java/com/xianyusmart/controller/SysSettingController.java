@@ -146,7 +146,7 @@ public class SysSettingController {
         }
         DynamicAIChatClientManager.ChatConfig config = new DynamicAIChatClientManager.ChatConfig(
                 reqDTO.getProvider(), reqDTO.getProtocol(), reqDTO.getCustomName(), reqDTO.getApiKey(),
-                reqDTO.getBaseUrl(), reqDTO.getModel(), reqDTO.getReasoningEffort());
+                reqDTO.getBaseUrl(), reqDTO.getModel(), reqDTO.getReasoningEffort(), reqDTO.getProxyUrl());
         return ResultObject.success(dynamicAIChatClientManager.testConnection(config, reqDTO.getMessage()));
     }
 
@@ -193,6 +193,7 @@ public class SysSettingController {
         private String baseUrl;
         private String model;
         private String reasoningEffort;
+        private String proxyUrl;
         private String message;
 
         public String getProvider() { return provider; }
@@ -209,6 +210,8 @@ public class SysSettingController {
         public void setModel(String model) { this.model = model; }
         public String getReasoningEffort() { return reasoningEffort; }
         public void setReasoningEffort(String reasoningEffort) { this.reasoningEffort = reasoningEffort; }
+        public String getProxyUrl() { return proxyUrl; }
+        public void setProxyUrl(String proxyUrl) { this.proxyUrl = proxyUrl; }
         public String getMessage() { return message; }
         public void setMessage(String message) { this.message = message; }
     }

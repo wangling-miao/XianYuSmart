@@ -70,6 +70,8 @@ public class DynamicVectorStoreManager {
         String embeddingApiKey = getSettingValue(EMBEDDING_API_KEY_SETTING);
         String embeddingBaseUrl = getSettingValue(EMBEDDING_BASE_URL_SETTING);
         String embeddingModel = getSettingValue(EMBEDDING_MODEL_SETTING);
+        String proxyUrl = getSettingValue(AIHttpProxy.SETTING_KEY);
+        proxyUrl = proxyUrl == null ? "" : proxyUrl.trim();
 
         // 未保存开关的旧配置仅在已配置独立Key时继续启用。
         if (!isEmbeddingEnabled(getSettingValue(EMBEDDING_ENABLED_SETTING), embeddingApiKey)) {
@@ -96,10 +98,13 @@ public class DynamicVectorStoreManager {
             return null;
         }
 
+        // 代理变化也必须使当前租户的模型连接失效。
+        String connectionFingerprint = endpoint.endpoint() + "|" + proxyUrl;
+
         // 检查配置是否变化，需要重建
         boolean needRebuild = !vectorStores.containsKey(tenantId)
                 || !embeddingApiKey.equals(cachedApiKeys.get(tenantId))
-                || !safeEquals(endpoint.endpoint(), cachedBaseUrls.get(tenantId))
+                || !safeEquals(connectionFingerprint, cachedBaseUrls.get(tenantId))
                 || !safeEquals(effectiveModel, cachedModels.get(tenantId));
 
         if (needRebuild) {
@@ -109,19 +114,22 @@ public class DynamicVectorStoreManager {
                 VectorStore currentStore = vectorStores.get(tenantId);
                 boolean stillNeedRebuild = currentStore == null
                         || !embeddingApiKey.equals(cachedApiKeys.get(tenantId))
-                        || !safeEquals(endpoint.endpoint(), cachedBaseUrls.get(tenantId))
+                        || !safeEquals(connectionFingerprint, cachedBaseUrls.get(tenantId))
                         || !safeEquals(effectiveModel, cachedModels.get(tenantId));
 
                 if (stillNeedRebuild) {
                     log.info("[VectorStore] 检测到配置变化，重建 VectorStore: baseUrl={}, model={}",
                             endpoint.endpoint(), effectiveModel);
 
-                    VectorStore rebuiltStore = buildVectorStore(tenantId, embeddingApiKey, endpoint, effectiveModel);
+                    VectorStore rebuiltStore = buildVectorStore(tenantId, embeddingApiKey, endpoint, effectiveModel, proxyUrl);
                     if (rebuiltStore != null) {
                         vectorStores.put(tenantId, rebuiltStore);
+                    } else {
+                        // 配置无效时不再使用旧连接，避免绕过新代理设置。
+                        vectorStores.remove(tenantId);
                     }
                     cachedApiKeys.put(tenantId, embeddingApiKey);
-                    cachedBaseUrls.put(tenantId, endpoint.endpoint());
+                    cachedBaseUrls.put(tenantId, connectionFingerprint);
                     cachedModels.put(tenantId, effectiveModel);
 
                     if (rebuiltStore != null) {
@@ -189,13 +197,15 @@ public class DynamicVectorStoreManager {
     /**
      * 构建 VectorStore 实例
      */
-    private VectorStore buildVectorStore(Long tenantId, String apiKey, AIEndpointResolver.Endpoint endpoint, String model) {
+    private VectorStore buildVectorStore(Long tenantId, String apiKey, AIEndpointResolver.Endpoint endpoint, String model, String proxyUrl) {
         try {
             // 创建 OpenAiApi 实例
             OpenAiApi openAiApi = OpenAiApi.builder()
                     .apiKey(new SimpleApiKey(apiKey.trim()))
                     .baseUrl(endpoint.baseUrl())
                     .embeddingsPath(endpoint.path())
+                    .restClientBuilder(AIHttpProxy.restClientBuilder(proxyUrl))
+                    .webClientBuilder(AIHttpProxy.webClientBuilder(proxyUrl))
                     .build();
 
             // 创建 EmbeddingOptions（指定模型）

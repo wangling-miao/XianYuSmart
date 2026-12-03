@@ -169,7 +169,7 @@ public class DynamicAIChatClientManager {
             return config;
         }
         return new ChatConfig(config.provider(), config.protocol(), config.customName(), config.apiKey(),
-                config.baseUrl(), resolveSceneModel(config.model(), overrideModel), config.reasoningEffort());
+                config.baseUrl(), resolveSceneModel(config.model(), overrideModel), config.reasoningEffort(), config.proxyUrl());
     }
 
     /**
@@ -183,7 +183,7 @@ public class DynamicAIChatClientManager {
     private String fingerprint(ChatConfig config) {
         return String.join("|",
                 config.provider(), config.protocol(), config.baseUrl(), config.apiKey(),
-                config.model(), config.reasoningEffort(),
+                config.model(), config.reasoningEffort(), config.proxyUrl(),
                 sceneModel(AIChatScene.REPLY), sceneModel(AIChatScene.POLISH));
     }
 
@@ -287,6 +287,8 @@ public class DynamicAIChatClientManager {
                 .apiKey(new SimpleApiKey(config.apiKey()))
                 .baseUrl(endpoint.baseUrl())
                 .completionsPath(endpoint.path())
+                .restClientBuilder(AIHttpProxy.restClientBuilder(config.proxyUrl()))
+                .webClientBuilder(AIHttpProxy.webClientBuilder(config.proxyUrl()))
                 .build();
         OpenAiChatOptions.Builder optionsBuilder = OpenAiChatOptions.builder()
                 .model(config.model());
@@ -306,6 +308,8 @@ public class DynamicAIChatClientManager {
                 .apiKey(new SimpleApiKey(config.apiKey()))
                 .baseUrl(endpoint.baseUrl())
                 .completionsPath(endpoint.path())
+                .restClientBuilder(AIHttpProxy.restClientBuilder(config.proxyUrl()))
+                .webClientBuilder(AIHttpProxy.webClientBuilder(config.proxyUrl()))
                 .build();
         AnthropicChatOptions.Builder optionsBuilder = AnthropicChatOptions.builder()
                 .model(config.model());
@@ -368,7 +372,8 @@ public class DynamicAIChatClientManager {
                 text(getSettingValue(AI_CUSTOM_NAME_SETTING)), text(getSettingValue(AI_API_KEY_SETTING)),
                 configuredBaseUrl.isBlank() ? DEFAULT_BASE_URL : configuredBaseUrl,
                 configuredModel.isBlank() ? DEFAULT_MODEL : configuredModel,
-                normalizeReasoningEffort(getSettingValue(AI_REASONING_EFFORT_SETTING)));
+                normalizeReasoningEffort(getSettingValue(AI_REASONING_EFFORT_SETTING)),
+                text(getSettingValue(AIHttpProxy.SETTING_KEY)));
     }
 
     private ChatConfig validateTestConfig(ChatConfig config) {
@@ -386,7 +391,7 @@ public class DynamicAIChatClientManager {
         }
         return new ChatConfig(text(config.provider()), normalizeProtocol(config.protocol(), config.provider()), text(config.customName()),
                 text(config.apiKey()), text(config.baseUrl()), text(config.model()),
-                normalizeReasoningEffort(config.reasoningEffort()));
+                normalizeReasoningEffort(config.reasoningEffort()), AIHttpProxy.normalize(config.proxyUrl()));
     }
 
     private AIEndpointResolver.Endpoint resolveChatEndpoint(ChatConfig config) {
@@ -470,7 +475,17 @@ public class DynamicAIChatClientManager {
     }
 
     public record ChatConfig(String provider, String protocol, String customName, String apiKey, String baseUrl,
-                             String model, String reasoningEffort) {
+                             String model, String reasoningEffort, String proxyUrl) {
+
+        public ChatConfig {
+            proxyUrl = proxyUrl == null ? "" : proxyUrl.trim();
+        }
+
+        /** 兼容原有调用方，默认不启用代理。 */
+        public ChatConfig(String provider, String protocol, String customName, String apiKey, String baseUrl,
+                          String model, String reasoningEffort) {
+            this(provider, protocol, customName, apiKey, baseUrl, model, reasoningEffort, "");
+        }
 
         /** 兼容未携带推理强度的调用方。 */
         public ChatConfig(String provider, String protocol, String customName, String apiKey, String baseUrl,

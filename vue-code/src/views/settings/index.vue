@@ -75,6 +75,7 @@ const AI_MODEL_SETTING = 'ai_model'
 const AI_REASONING_EFFORT_SETTING = 'ai_reasoning_effort'
 const AI_MODEL_REPLY_SETTING = 'ai_model_reply'
 const AI_MODEL_POLISH_SETTING = 'ai_model_polish'
+const AI_PROXY_URL_SETTING = 'ai_proxy_url'
 
 type AIProtocol = 'openai' | 'anthropic'
 type AIProviderPreset = {
@@ -117,6 +118,8 @@ const aiProtocol = ref<AIProtocol>('openai')
 const aiCustomName = ref('')
 const aiApiKey = ref('')
 const aiBaseUrl = ref('https://api.deepseek.com')
+const aiProxyEnabled = ref(false)
+const aiProxyUrl = ref('')
 const aiModel = ref('deepseek-v4-flash')
 const aiReasoningEffort = ref('')
 const aiReplyModel = ref('')
@@ -213,7 +216,7 @@ const aiStatusProviderName = computed(() => aiStatus.value.provider === 'custom'
   ? aiCustomName.value.trim() || '第三方中转站'
   : AI_PROVIDERS.find(item => item.id === aiStatus.value.provider)?.name || aiStatus.value.provider || selectedAIProvider.value.name)
 
-watch([aiProvider, aiProtocol, aiCustomName, aiApiKey, aiBaseUrl, aiModel, aiReasoningEffort, aiReplyModel, aiPolishModel, aiTestMessage], () => {
+watch([aiProvider, aiProtocol, aiCustomName, aiApiKey, aiBaseUrl, aiModel, aiReasoningEffort, aiReplyModel, aiPolishModel, aiProxyEnabled, aiProxyUrl, aiTestMessage], () => {
   if (!aiTesting.value) aiTestResult.value = null
 })
 
@@ -298,7 +301,7 @@ onMounted(async () => {
 
 async function loadAIConfig() {
   try {
-    const [providerRes, protocolRes, customNameRes, apiKeyRes, baseUrlRes, modelRes, effortRes, replyModelRes, polishModelRes] = await Promise.all([
+    const [providerRes, protocolRes, customNameRes, apiKeyRes, baseUrlRes, modelRes, effortRes, replyModelRes, polishModelRes, proxyUrlRes] = await Promise.all([
       getSetting({ settingKey: AI_PROVIDER_SETTING }),
       getSetting({ settingKey: AI_PROTOCOL_SETTING }),
       getSetting({ settingKey: AI_CUSTOM_NAME_SETTING }),
@@ -307,7 +310,8 @@ async function loadAIConfig() {
       getSetting({ settingKey: AI_MODEL_SETTING }),
       getSetting({ settingKey: AI_REASONING_EFFORT_SETTING }),
       getSetting({ settingKey: AI_MODEL_REPLY_SETTING }),
-      getSetting({ settingKey: AI_MODEL_POLISH_SETTING })
+      getSetting({ settingKey: AI_MODEL_POLISH_SETTING }),
+      getSetting({ settingKey: AI_PROXY_URL_SETTING })
     ])
 
     const storedBaseUrl = baseUrlRes.code === 200 && baseUrlRes.data ? baseUrlRes.data.settingValue || '' : ''
@@ -334,6 +338,8 @@ async function loadAIConfig() {
     aiReasoningEffort.value = storedEffort === 'low' || storedEffort === 'medium' || storedEffort === 'high' ? storedEffort : ''
     aiReplyModel.value = replyModelRes.code === 200 && replyModelRes.data ? replyModelRes.data.settingValue || '' : ''
     aiPolishModel.value = polishModelRes.code === 200 && polishModelRes.data ? polishModelRes.data.settingValue || '' : ''
+    aiProxyUrl.value = proxyUrlRes.code === 200 && proxyUrlRes.data ? proxyUrlRes.data.settingValue || '' : ''
+    aiProxyEnabled.value = !!aiProxyUrl.value.trim()
     showAIAdvanced.value = aiProvider.value === 'custom'
   } catch (e) {
     console.error('获取AI配置失败:', e)
@@ -453,7 +459,26 @@ function isValidHttpUrl(value: string): boolean {
   }
 }
 
+function isValidProxyUrl(value: string): boolean {
+  try {
+    const url = new URL(value.trim())
+    return url.protocol === 'http:' && !!url.hostname && url.port !== '0'
+      && !url.username && !url.password && !url.search && !url.hash && url.pathname === '/'
+  } catch {
+    return false
+  }
+}
+
+function validateAIProxy(): boolean {
+  if (aiProxyEnabled.value && !isValidProxyUrl(aiProxyUrl.value)) {
+    toast.warning('请输入有效的 HTTP 代理地址，例如 http://192.168.1.10:7890')
+    return false
+  }
+  return true
+}
+
 async function handleTestAIConnection() {
+  if (!validateAIProxy()) return
   if (!aiApiKey.value.trim() || !aiBaseUrl.value.trim() || !aiModel.value.trim()) {
     toast.warning('请先填写 API Key、Base URL 和模型名称')
     return
@@ -478,6 +503,7 @@ async function handleTestAIConnection() {
       baseUrl: aiBaseUrl.value.trim(),
       model: aiModel.value.trim(),
       reasoningEffort: aiReasoningEffort.value,
+      proxyUrl: aiProxyEnabled.value ? aiProxyUrl.value.trim() : '',
       message: aiTestMessage.value.trim()
     })
     const payload = await response.json()
@@ -614,6 +640,7 @@ function handleResetSimilarityThreshold() {
 }
 
 async function handleSaveAIConfig() {
+  if (!validateAIProxy()) return
   if (!aiApiKey.value.trim()) {
     toast.warning('API Key 不能为空')
     return
@@ -678,6 +705,11 @@ async function handleSaveAIConfig() {
         settingKey: AI_MODEL_POLISH_SETTING,
         settingValue: aiPolishModel.value.trim(),
         settingDesc: '文案润色/生成场景模型（留空继承全局模型）'
+      }),
+      saveSetting({
+        settingKey: AI_PROXY_URL_SETTING,
+        settingValue: aiProxyEnabled.value ? aiProxyUrl.value.trim() : '',
+        settingDesc: 'AI专用HTTP代理（空值表示关闭）'
       })
     ])
 
@@ -700,6 +732,8 @@ function handleResetAIConfig() {
   aiReasoningEffort.value = ''
   aiReplyModel.value = ''
   aiPolishModel.value = ''
+  aiProxyEnabled.value = false
+  aiProxyUrl.value = ''
 }
 
 async function handleSaveEmbeddingConfig() {
@@ -1378,6 +1412,16 @@ async function saveMenuLayout() {
                 <input v-model="aiApiKey" :type="showApiKey ? 'text' : 'password'" class="settings__input" placeholder="请输入 API Key" :disabled="aiApiKeySaving" />
                 <button class="settings__eye-btn" @click="showApiKey = !showApiKey" tabindex="-1">{{ showApiKey ? '隐藏' : '显示' }}</button>
               </div>
+            </div>
+
+            <div class="settings__capability-switch">
+              <div><strong>使用代理</strong><span>仅用于 AI 对话、Embedding 和图片生成 API，不影响闲鱼连接</span></div>
+              <label class="settings__switch"><input v-model="aiProxyEnabled" type="checkbox" :disabled="aiApiKeySaving" /><span class="settings__switch-track"></span><span class="settings__switch-thumb"></span></label>
+            </div>
+            <div v-if="aiProxyEnabled" class="settings__field">
+              <label class="settings__label">HTTP 代理地址</label>
+              <input v-model="aiProxyUrl" type="text" class="settings__input" placeholder="http://192.168.1.10:7890" :disabled="aiApiKeySaving" />
+              <p class="settings__label-hint">填写后端容器可访问的 HTTP/混合代理地址，支持 HTTPS API 的 CONNECT 隧道；不支持 SOCKS 或代理账号密码。</p>
             </div>
 
             <div class="settings__ai-preset-summary">

@@ -17,14 +17,13 @@ COPY vue-code/ ./
 RUN npm run type-check && npm run build:spring
 
 # 阶段2: 构建后端 JAR
-FROM eclipse-temurin:21-jdk-jammy AS backend-build
+FROM maven:3.9.11-eclipse-temurin-21 AS backend-build
 
 WORKDIR /app
 
 # 先复制 Maven 配置和 pom.xml，利用缓存
 COPY .mvn/ .mvn/
-COPY mvnw mvnw.cmd pom.xml ./
-RUN chmod +x mvnw
+COPY pom.xml ./
 
 # 复制后端源码
 COPY src/ src/
@@ -34,10 +33,10 @@ COPY --from=frontend-build /app/vue-code/../src/main/resources/static src/main/r
 COPY vue-code/src/data/ vue-code/src/data/
 
 # 构建 JAR并执行测试
-RUN --mount=type=cache,target=/root/.m2/repository ./mvnw clean package
+RUN --mount=type=cache,target=/root/.m2/repository mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=3 clean package
 
 # 预置 Playwright Chromium，保证容器内的 Cookie 与 Token 维护功能可用
-RUN --mount=type=cache,target=/root/.m2/repository ./mvnw dependency:build-classpath -Dmdep.outputFile=target/classpath.txt \
+RUN --mount=type=cache,target=/root/.m2/repository mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=3 dependency:build-classpath -Dmdep.outputFile=target/classpath.txt \
     && PLAYWRIGHT_BROWSERS_PATH=/ms-playwright java -cp "target/classes:$(cat target/classpath.txt)" com.microsoft.playwright.CLI install chromium
 
 # 阶段3: 运行时镜像

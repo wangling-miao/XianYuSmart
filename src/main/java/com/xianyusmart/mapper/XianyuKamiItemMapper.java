@@ -81,10 +81,10 @@ public interface XianyuKamiItemMapper extends BaseMapper<XianyuKamiItem> {
     @Update("UPDATE xianyu_kami_item SET status = 1, used_time = NOW(3) WHERE order_id = #{orderId} AND status = 2")
     int commitReservation(@Param("orderId") String orderId);
 
-    // 外部供货同样会写入 status=2 的预占行；释放必须按来源无关，否则外部卡密的
-    // 预占永远无法回收，最终把整个卡密库锁在"不可编辑/不可删除"状态。
+    // 亿权益已经真实采购的卡密保留原订单绑定，避免发货重试时丢失卡密或重复扣款。
     @Update("UPDATE xianyu_kami_item SET status = 0, order_id = NULL, reserved_time = NULL " +
-            "WHERE order_id = #{orderId} AND status = 2")
+            "WHERE order_id = #{orderId} AND status = 2 AND kami_config_id NOT IN (" +
+            "SELECT id FROM xianyu_kami_config WHERE source_type = 'API' AND external_api_result_path = 'yiquanyi.cards')")
     int releaseReservation(@Param("orderId") String orderId);
 
     @Update("UPDATE xianyu_kami_item SET status = 3 WHERE order_id = #{orderId} AND status = 2")

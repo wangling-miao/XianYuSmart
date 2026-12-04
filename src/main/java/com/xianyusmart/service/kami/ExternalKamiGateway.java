@@ -19,13 +19,22 @@ public class ExternalKamiGateway {
 
     private final ObjectMapper objectMapper;
     private final PinnedHttpsClient httpsClient;
+    private final YiquanyiKamiClient yiquanyiClient;
 
     public ExternalKamiGateway(ObjectMapper objectMapper, PinnedHttpsClient httpsClient) {
         this.objectMapper = objectMapper;
         this.httpsClient = httpsClient;
+        this.yiquanyiClient = new YiquanyiKamiClient(objectMapper, httpsClient);
     }
 
     public String request(XianyuKamiConfig config, String orderId, int quantity, String requestToken) {
+        return request(config, orderId, quantity, requestToken, true);
+    }
+
+    public String request(XianyuKamiConfig config, String orderId, int quantity, String requestToken, boolean firstAttempt) {
+        if (YiquanyiKamiClient.matches(config.getExternalApiResultPath())) {
+            return yiquanyiClient.request(config, quantity, requestToken, firstAttempt);
+        }
         try {
             String body = replaceVariables(config.getExternalApiBody(), orderId, quantity, requestToken);
             Map<String, String> headers = new LinkedHashMap<>();

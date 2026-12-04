@@ -31,10 +31,18 @@ public interface XianyuKamiExternalRequestMapper extends BaseMapper<XianyuKamiEx
                                           @Param("orderId") String orderId);
 
     @Select("""
+            SELECT COUNT(*) FROM xianyu_kami_external_request
+            WHERE xianyu_account_id = #{accountId} AND order_id = #{orderId}
+              AND (kami_config_id IS NULL OR kami_config_id <> #{configId})
+            """)
+    int countOtherSupplyRequests(@Param("accountId") Long accountId,
+                                 @Param("orderId") String orderId, @Param("configId") Long configId);
+
+    @Select("""
             SELECT COUNT(*)
             FROM xianyu_kami_external_request
             WHERE kami_config_id = #{kamiConfigId}
-              AND request_status IN ('PROCESSING', 'REVIEW_REQUIRED')
+              AND request_status IN ('PROCESSING', 'QUERY_PENDING', 'REVIEW_REQUIRED')
             """)
     int countUnsettledByConfigId(@Param("kamiConfigId") Long kamiConfigId);
 
@@ -47,7 +55,7 @@ public interface XianyuKamiExternalRequestMapper extends BaseMapper<XianyuKamiEx
             WHERE id = #{id}
               AND attempt_count < 3
               AND (
-                request_status = 'FAILED'
+                request_status IN ('FAILED', 'QUERY_PENDING')
                 OR (request_status = 'PROCESSING' AND update_time < DATE_SUB(NOW(3), INTERVAL 2 MINUTE))
               )
             """)

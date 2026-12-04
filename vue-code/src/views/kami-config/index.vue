@@ -47,6 +47,24 @@ const createForm = ref({
   externalApiTimeoutSeconds: 10
 })
 const createLoading = ref(false)
+const isYiquanyi = computed(() => createForm.value.sourceType === 'API' && createForm.value.externalApiResultPath === 'yiquanyi.cards')
+const useYiquanyi = () => {
+  if (isYiquanyi.value) return
+  createForm.value.sourceType = 'API'
+  createForm.value.externalApiUrl = 'https://shop.yiquanyi.com/api/v1/order/buy'
+  createForm.value.externalApiHeaders = ''
+  createForm.value.externalApiBody = JSON.stringify({ productId: 0, maxUnitPrice: '0.00' }, null, 2)
+  createForm.value.externalApiResultPath = 'yiquanyi.cards'
+}
+const useGenericApi = () => {
+  if (isYiquanyi.value) {
+    createForm.value.externalApiUrl = ''
+    createForm.value.externalApiHeaders = ''
+    createForm.value.externalApiBody = '{}'
+    createForm.value.externalApiResultPath = 'data.cards'
+  }
+  createForm.value.sourceType = 'API'
+}
 
 const showImportDialog = ref(false)
 const importContent = ref('')
@@ -516,7 +534,7 @@ onUnmounted(() => {
           >
             <div class="config-card__name">{{ config.aliasName || `配置#${config.id}` }}</div>
             <div class="config-card__stats">
-              <span v-if="config.sourceType === 'API'" class="tag tag--info">接口供货</span>
+              <span v-if="config.sourceType === 'API'" class="tag tag--info">{{ config.externalApiResultPath === 'yiquanyi.cards' ? '亿权益' : '接口供货' }}</span>
               <span class="config-card__stat">总量 {{ config.totalCount }}</span>
               <span class="config-card__stat used">已用 {{ config.usedCount }}</span>
               <span class="config-card__stat avail">可用 {{ config.availableCount }}</span>
@@ -631,7 +649,7 @@ onUnmounted(() => {
           >
             <div class="config-card__name">{{ config.aliasName || `配置#${config.id}` }}</div>
             <div class="config-card__stats">
-              <span v-if="config.sourceType === 'API'" class="tag tag--info">接口供货</span>
+              <span v-if="config.sourceType === 'API'" class="tag tag--info">{{ config.externalApiResultPath === 'yiquanyi.cards' ? '亿权益' : '接口供货' }}</span>
               <span class="config-card__stat">总量 {{ config.totalCount }}</span>
               <span class="config-card__stat used">已用 {{ config.usedCount }}</span>
               <span class="config-card__stat avail">可用 {{ config.availableCount }}</span>
@@ -746,29 +764,38 @@ onUnmounted(() => {
                     <input v-model="createForm.sourceType" type="radio" value="LOCAL" />本地库存
                   </label>
                   <label class="form-radio" :class="{ 'is-active': createForm.sourceType === 'API' }">
-                    <input v-model="createForm.sourceType" type="radio" value="API" />外部接口
+                    <input v-model="createForm.sourceType" type="radio" value="API" @change="useGenericApi" />外部接口
                   </label>
                 </div>
               </div>
               <template v-if="createForm.sourceType === 'API'">
-                <p class="form-hint">下单时实时调用供货接口。请求会携带 Idempotency-Key，超时或结果不确定时自动转人工核对。</p>
+                <div class="form-row">
+                  <label class="form-label">供货协议</label>
+                  <div class="form-radio-group">
+                    <button type="button" class="btn-default" :disabled="!isYiquanyi" @click="useGenericApi">通用 API</button>
+                    <button type="button" class="btn-default" :disabled="isYiquanyi" @click="useYiquanyi">亿权益</button>
+                  </div>
+                </div>
+                <p v-if="isYiquanyi" class="form-hint">亿权益卡密商品：填写 APPID、接口密钥、上游商品 ID 和最高单件采购价（元）。付款订单采购成功后自动发货，超时仅查询原订单。</p>
+                <p v-else class="form-hint">下单时实时调用供货接口。请求会携带 Idempotency-Key，超时或结果不确定时自动转人工核对。</p>
                 <div class="form-row">
                   <label class="form-label">接口地址</label>
                   <input v-model="createForm.externalApiUrl" class="form-input" placeholder="https://supplier.example.com/cards" />
                 </div>
                 <div class="form-row">
-                  <label class="form-label">请求头 JSON</label>
-                  <textarea v-model="createForm.externalApiHeaders" class="form-textarea" rows="3" :placeholder="editingConfigId && selectedConfig?.externalApiHeadersConfigured ? '已保存请求头；留空保持不变' : '{&quot;Authorization&quot;:&quot;Bearer xxx&quot;}'"></textarea>
+                  <label class="form-label">{{ isYiquanyi ? '亿权益认证 JSON（appId / apiKey）' : '请求头 JSON' }}</label>
+                  <textarea v-model="createForm.externalApiHeaders" class="form-textarea" rows="3" :placeholder="editingConfigId && selectedConfig?.externalApiHeadersConfigured ? '已保存请求头；留空保持不变' : (isYiquanyi ? '{&quot;appId&quot;:&quot;APPID&quot;,&quot;apiKey&quot;:&quot;接口密钥&quot;}' : '{&quot;Authorization&quot;:&quot;Bearer xxx&quot;}')"></textarea>
                   <span class="form-suffix">认证请求头不进入业务备份，恢复数据后需要重新填写。</span>
                 </div>
                 <div class="form-row">
-                  <label class="form-label">请求体 JSON</label>
+                  <label class="form-label">{{ isYiquanyi ? '商品配置 JSON' : '请求体 JSON' }}</label>
                   <textarea v-model="createForm.externalApiBody" class="form-textarea" rows="6"></textarea>
-                  <span class="form-suffix">变量：{orderId}、{quantity}、{requestToken}</span>
+                  <span v-if="isYiquanyi" class="form-suffix">productId：上游卡密商品 ID；maxUnitPrice：单件采购价上限（人民币元）。</span>
+                  <span v-else class="form-suffix">变量：{orderId}、{quantity}、{requestToken}</span>
                 </div>
                 <div class="form-row">
                   <label class="form-label">结果路径</label>
-                  <input v-model="createForm.externalApiResultPath" class="form-input" placeholder="例如 data.cards" />
+                  <input v-model="createForm.externalApiResultPath" :readonly="isYiquanyi" class="form-input" placeholder="例如 data.cards" />
                 </div>
                 <div class="form-row">
                   <label class="form-label">超时秒数</label>

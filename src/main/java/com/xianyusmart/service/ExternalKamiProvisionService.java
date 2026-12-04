@@ -13,6 +13,7 @@ import com.xianyusmart.mapper.XianyuKamiExternalRequestMapper;
 import com.xianyusmart.mapper.XianyuKamiItemMapper;
 import com.xianyusmart.service.kami.ExternalKamiGateway;
 import com.xianyusmart.service.kami.ExternalKamiResponseParser;
+import com.xianyusmart.service.kami.YiquanyiKamiClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -63,7 +64,7 @@ public class ExternalKamiProvisionService {
 
         try {
             String responseBody = gateway.request(
-                    currentConfig, orderId, quantity, request.getRequestToken());
+                    currentConfig, orderId, quantity, request.getRequestToken(), request.getAttemptCount() == 1);
             List<String> contents = responseParser.parse(
                     responseBody, currentConfig.getExternalApiResultPath(), quantity);
             XianyuKamiExternalRequest finalRequest = request;
@@ -73,6 +74,10 @@ public class ExternalKamiProvisionService {
                 throw new BusinessException(409, "外部卡密保存失败");
             }
             return items;
+        } catch (YiquanyiKamiClient.QueryPendingException e) {
+            String status = request.getAttemptCount() < 3 ? "QUERY_PENDING" : "REVIEW_REQUIRED";
+            requestMapper.markFailure(request.getId(), status, e.getMessage());
+            throw new BusinessException(409, e.getMessage());
         } catch (ExternalKamiGateway.ExternalKamiException e) {
             String requestStatus = e.isUncertain() ? "REVIEW_REQUIRED" : "FAILED";
             requestMapper.markFailure(request.getId(), requestStatus, limit(e.getMessage(), 500));
@@ -108,12 +113,13 @@ public class ExternalKamiProvisionService {
             if ("SUCCESS".equals(request.getRequestStatus())) {
                 List<XianyuKamiItem> existing = itemMapper.findByOrderAndStatus(
                         orderId, KamiStatus.RESERVED.getCode());
-                if (existing.size() == quantity) {
+                if (existing.size() == quantity && existing.stream().allMatch(item -> config.getId().equals(item.getKamiConfigId()))) {
                     return new Preparation(config, request, existing);
                 }
                 throw new BusinessException(409, "外部卡密记录与预占数量不一致，需要人工核对");
             }
             if (!"FAILED".equals(request.getRequestStatus())
+                    && !"QUERY_PENDING".equals(request.getRequestStatus())
                     && !isStaleProcessing(request)) {
                 throw new BusinessException(409, "外部卡密正在获取或等待人工核对");
             }

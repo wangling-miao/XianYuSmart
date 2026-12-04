@@ -19,6 +19,7 @@ import com.xianyusmart.service.ExternalKamiProvisionService;
 import com.xianyusmart.service.KamiConfigService;
 import com.xianyusmart.service.NotificationCenterService;
 import com.xianyusmart.service.notification.WebhookSecurity;
+import com.xianyusmart.service.kami.YiquanyiKamiClient;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -343,6 +344,9 @@ public class KamiConfigServiceImpl implements KamiConfigService {
         if (sourceConfig == null) {
             throw new BusinessException(404, "卡密配置不存在");
         }
+        if (kamiExternalRequestMapper.countOtherSupplyRequests(sourceConfig.getXianyuAccountId(), orderId, kamiConfigId) > 0) {
+            throw new BusinessException(409, "本订单已有其他外部供货请求，禁止切换仓库重复采购");
+        }
         if ("API".equalsIgnoreCase(sourceConfig.getSourceType())) {
             return externalKamiProvisionService.reserve(sourceConfig, orderId, quantity);
         }
@@ -599,6 +603,11 @@ public class KamiConfigServiceImpl implements KamiConfigService {
                 ? 10 : request.getExternalApiTimeoutSeconds();
         if (timeout < 3 || timeout > 30) {
             throw new IllegalArgumentException("外部接口超时时间必须在3到30秒之间");
+        }
+        if (YiquanyiKamiClient.matches(request.getExternalApiResultPath())) {
+            YiquanyiKamiClient.validateConfig(objectMapper, request.getExternalApiUrl(),
+                    request.getExternalApiBody(), request.getExternalApiHeaders());
+            return;
         }
         try {
             JsonNode body = objectMapper.readTree(request.getExternalApiBody());

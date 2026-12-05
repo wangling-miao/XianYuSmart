@@ -64,9 +64,9 @@ public class AuthInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        // 验证Token是否在数据库中（是否被挤下线）
+        // 验证当前会话仍然有效。
         if (!authService.isTokenValid(token)) {
-            writeUnauthorized(response, "账号已在其他设备登录");
+            writeUnauthorized(response, "登录会话已失效，请重新登录");
             return false;
         }
 

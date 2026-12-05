@@ -15,15 +15,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.Duration;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -69,7 +70,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public LoginRespBO register(RegisterReqBO reqBO) {
         // 检查用户名是否重复
         LambdaQueryWrapper<SysUser> wrapper = new LambdaQueryWrapper<>();
@@ -102,10 +103,11 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public LoginRespBO login(LoginReqBO reqBO) {
-        // 查找用户
+        // 锁定账号行，避免改密或禁用与发放会话交错。
         LambdaQueryWrapper<SysUser> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(SysUser::getUsername, reqBO.getUsername());
+        wrapper.eq(SysUser::getUsername, reqBO.getUsername()).last("FOR UPDATE");
         SysUser user = sysUserMapper.selectOne(wrapper);
 
         if (user == null) {
@@ -127,13 +129,14 @@ public class AuthServiceImpl implements AuthService {
             throw new RuntimeException("用户名或密码错误");
         }
 
-        // 生成Token
         String token = jwtUtil.generateToken(user.getId(), user.getUsername());
+        LocalDateTime now = LocalDateTime.now();
+        String loginTime = now.format(FORMATTER);
 
-        // 单设备登录：删除该用户之前的所有Token（挤下线旧设备）
-        LambdaQueryWrapper<SysLoginToken> tokenWrapper = new LambdaQueryWrapper<>();
-        tokenWrapper.eq(SysLoginToken::getUserId, user.getId());
-        sysLoginTokenMapper.delete(tokenWrapper);
+        // 登录时清理本账号的过期会话，保留仍然有效的会话。
+        sysLoginTokenMapper.delete(new LambdaQueryWrapper<SysLoginToken>()
+                .eq(SysLoginToken::getUserId, user.getId())
+                .le(SysLoginToken::getExpireTime, loginTime));
 
         // 保存新Token到数据库
         SysLoginToken loginToken = new SysLoginToken();
@@ -141,13 +144,13 @@ public class AuthServiceImpl implements AuthService {
         loginToken.setToken(hashToken(token));
         loginToken.setDeviceId(reqBO.getDeviceId());
         loginToken.setLoginIp(reqBO.getIp());
-        loginToken.setExpireTime(LocalDateTime.now().plus(Duration.ofMillis(jwtUtil.getExpiration())).format(FORMATTER));
-        loginToken.setCreatedTime(LocalDateTime.now().format(FORMATTER));
-        loginToken.setUpdatedTime(LocalDateTime.now().format(FORMATTER));
+        loginToken.setExpireTime(now.plus(Duration.ofMillis(jwtUtil.getExpiration())).format(FORMATTER));
+        loginToken.setCreatedTime(loginTime);
+        loginToken.setUpdatedTime(loginTime);
         sysLoginTokenMapper.insert(loginToken);
 
         // 更新用户最后登录信息
-        user.setLastLoginTime(LocalDateTime.now().format(FORMATTER));
+        user.setLastLoginTime(loginTime);
         user.setLastLoginIp(reqBO.getIp());
         sysUserMapper.updateById(user);
 
@@ -169,16 +172,18 @@ public class AuthServiceImpl implements AuthService {
             return false;
         }
 
-        // 检查是否过期
+        // 数据库返回的时间可能省略小数秒末尾的零。
+        LocalDateTime expireTime;
         try {
-            LocalDateTime expireTime = LocalDateTime.parse(loginToken.getExpireTime(), FORMATTER);
-            if (expireTime.isBefore(LocalDateTime.now())) {
-                // Token已过期，删除
-                sysLoginTokenMapper.deleteById(loginToken.getId());
-                return false;
-            }
-        } catch (Exception e) {
+            expireTime = LocalDateTime.parse(loginToken.getExpireTime().replace(' ', 'T'));
+        } catch (DateTimeParseException e) {
             log.warn("[Auth] 解析Token过期时间失败: {}", loginToken.getExpireTime());
+            return false;
+        }
+
+        if (!expireTime.isAfter(LocalDateTime.now())) {
+            sysLoginTokenMapper.deleteById(loginToken.getId());
+            return false;
         }
 
         return true;
@@ -226,8 +231,11 @@ public class AuthServiceImpl implements AuthService {
     }
 
     @Override
+    @Transactional
     public void changePassword(ChangePasswordReqBO reqBO) {
-        SysUser user = sysUserMapper.selectById(reqBO.getUserId());
+        SysUser user = sysUserMapper.selectOne(new LambdaQueryWrapper<SysUser>()
+                .eq(SysUser::getId, reqBO.getUserId())
+                .last("FOR UPDATE"));
         if (user == null) {
             throw new BusinessException(404, "用户不存在");
         }
